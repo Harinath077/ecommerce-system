@@ -9,6 +9,7 @@ import com.ecommerce.inventory_service.exception.InsufficientStockException;
 import com.ecommerce.inventory_service.repository.InventoryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
@@ -45,47 +46,34 @@ public class InventoryServiceImp implements InventoryService{
     }
 
     @Override
+    @Transactional
     public InventoryResponse reserveInventory(ReserveInventoryRequest request){
-
-        Inventory inventory = inventoryRepository.findByProductId(request.getProductId())
-                .orElseThrow( () ->
-                        new ProductNotFoundException("Product not found with id: " + request.getProductId()));
-
-        if( inventory.getAvailableQuantity() < request.getQuantity()){
-            throw new InsufficientStockException("Insufficient stock for product id:" + request.getProductId());
-        }
-
-        inventory.setAvailableQuantity(
-                inventory.getAvailableQuantity() - request.getQuantity());
-
-        inventory.setReservedQuantity(
-                inventory.getReservedQuantity() + request.getQuantity());
-
-        inventory.setUpdatedAt( LocalDateTime.now());
-
-        Inventory updateInventory = inventoryRepository.save(inventory);
-
-        return mapToResponse(updateInventory);
+        int updatedRows = inventoryRepository.reserveStock(
+                request.getProductId(), request.getQuantity(), LocalDateTime.now());
+        return responseAfterUpdate(request.getProductId(), updatedRows,
+                "Insufficient stock for product id: " + request.getProductId());
     }
 
     @Override
+    @Transactional
     public InventoryResponse releaseInventory(ReserveInventoryRequest request) {
+        int updatedRows = inventoryRepository.releaseStock(
+                request.getProductId(), request.getQuantity(), LocalDateTime.now());
+        return responseAfterUpdate(request.getProductId(), updatedRows,
+                "Insufficient reserved stock for product id: " + request.getProductId());
+    }
 
-        Inventory inventory = inventoryRepository.findByProductId(request.getProductId())
-                .orElseThrow(() ->
-                        new ProductNotFoundException("Product not found with id: " + request.getProductId()));
-
-        inventory.setAvailableQuantity(
-                inventory.getAvailableQuantity() + request.getQuantity());
-
-        inventory.setReservedQuantity(
-                inventory.getReservedQuantity() - request.getQuantity());
-
-        inventory.setUpdatedAt(LocalDateTime.now());
-
-        Inventory updatedInventory = inventoryRepository.save(inventory);
-
-        return mapToResponse(updatedInventory);
+    private InventoryResponse responseAfterUpdate(Long productId, int updatedRows,
+                                                   String insufficientStockMessage) {
+        // The lookup preserves the existing 404 response for a missing product.
+        InventoryResponse response = getInventory(productId);
+        if (updatedRows == 0) {
+            throw new InsufficientStockException(insufficientStockMessage);
+        }
+        if (updatedRows != 1) {
+            throw new IllegalStateException("Expected exactly one inventory record per product");
+        }
+        return response;
     }
 
     private InventoryResponse mapToResponse(Inventory inventory){

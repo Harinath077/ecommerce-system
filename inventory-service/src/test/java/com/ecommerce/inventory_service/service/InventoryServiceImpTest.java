@@ -91,17 +91,16 @@ class InventoryServiceImpTest {
         request.setProductId(101L);
         request.setQuantity(15);
 
-        Inventory existingInventory = Inventory.builder()
+        Inventory updatedInventory = Inventory.builder()
                 .id(1L)
                 .productId(101L)
-                .availableQuantity(50)
-                .reservedQuantity(10)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
+                .availableQuantity(35)
+                .reservedQuantity(25)
                 .build();
 
-        when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(existingInventory));
-        when(inventoryRepository.save(any(Inventory.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(inventoryRepository.reserveStock(eq(101L), eq(15), any(LocalDateTime.class)))
+                .thenReturn(1);
+        when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(updatedInventory));
 
         InventoryResponse response = inventoryService.reserveInventory(request);
 
@@ -109,7 +108,8 @@ class InventoryServiceImpTest {
         assertEquals(1L, response.getInventoryId());
         assertEquals(35, response.getAvailableQuantity());
         assertEquals(25, response.getReservedQuantity());
-        verify(inventoryRepository).save(existingInventory);
+        verify(inventoryRepository).reserveStock(eq(101L), eq(15), any(LocalDateTime.class));
+        verify(inventoryRepository, never()).save(any(Inventory.class));
     }
 
     @Test
@@ -123,10 +123,10 @@ class InventoryServiceImpTest {
                 .productId(101L)
                 .availableQuantity(50)
                 .reservedQuantity(10)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
                 .build();
 
+        when(inventoryRepository.reserveStock(eq(101L), eq(60), any(LocalDateTime.class)))
+                .thenReturn(0);
         when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(existingInventory));
 
         assertThrows(InsufficientStockException.class, () -> inventoryService.reserveInventory(request));
@@ -139,6 +139,8 @@ class InventoryServiceImpTest {
         request.setProductId(999L);
         request.setQuantity(10);
 
+        when(inventoryRepository.reserveStock(eq(999L), eq(10), any(LocalDateTime.class)))
+                .thenReturn(0);
         when(inventoryRepository.findByProductId(999L)).thenReturn(Optional.empty());
 
         assertThrows(ProductNotFoundException.class, () -> inventoryService.reserveInventory(request));
@@ -151,17 +153,16 @@ class InventoryServiceImpTest {
         request.setProductId(101L);
         request.setQuantity(10);
 
-        Inventory existingInventory = Inventory.builder()
+        Inventory updatedInventory = Inventory.builder()
                 .id(1L)
                 .productId(101L)
-                .availableQuantity(40)
-                .reservedQuantity(15)
-                .createdAt(LocalDateTime.now())
-                .updatedAt(LocalDateTime.now())
+                .availableQuantity(50)
+                .reservedQuantity(5)
                 .build();
 
-        when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(existingInventory));
-        when(inventoryRepository.save(any(Inventory.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(inventoryRepository.releaseStock(eq(101L), eq(10), any(LocalDateTime.class)))
+                .thenReturn(1);
+        when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(updatedInventory));
 
         InventoryResponse response = inventoryService.releaseInventory(request);
 
@@ -169,7 +170,29 @@ class InventoryServiceImpTest {
         assertEquals(1L, response.getInventoryId());
         assertEquals(50, response.getAvailableQuantity());
         assertEquals(5, response.getReservedQuantity());
-        verify(inventoryRepository).save(existingInventory);
+        verify(inventoryRepository).releaseStock(eq(101L), eq(10), any(LocalDateTime.class));
+        verify(inventoryRepository, never()).save(any(Inventory.class));
+    }
+
+    @Test
+    void shouldRejectReleaseExceedingReservedQuantity() {
+        ReserveInventoryRequest request = new ReserveInventoryRequest();
+        request.setProductId(101L);
+        request.setQuantity(10);
+
+        Inventory existingInventory = Inventory.builder()
+                .id(1L)
+                .productId(101L)
+                .availableQuantity(45)
+                .reservedQuantity(5)
+                .build();
+
+        when(inventoryRepository.releaseStock(eq(101L), eq(10), any(LocalDateTime.class)))
+                .thenReturn(0);
+        when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(existingInventory));
+
+        assertThrows(InsufficientStockException.class, () -> inventoryService.releaseInventory(request));
+        verify(inventoryRepository, never()).save(any(Inventory.class));
     }
 
     @Test
@@ -178,6 +201,8 @@ class InventoryServiceImpTest {
         request.setProductId(999L);
         request.setQuantity(10);
 
+        when(inventoryRepository.releaseStock(eq(999L), eq(10), any(LocalDateTime.class)))
+                .thenReturn(0);
         when(inventoryRepository.findByProductId(999L)).thenReturn(Optional.empty());
 
         assertThrows(ProductNotFoundException.class, () -> inventoryService.releaseInventory(request));

@@ -5,7 +5,8 @@ import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "inventory")
+@Table(name = "inventory", uniqueConstraints = @UniqueConstraint(
+        name = Inventory.PRODUCT_ID_UNIQUE, columnNames = "product_id"))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -14,10 +15,13 @@ import java.time.LocalDateTime;
 
 public class Inventory {
 
+    public static final String PRODUCT_ID_UNIQUE = "uk_inventory_product_id";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "product_id", nullable = false)
     private Long productId;
 
     private Integer availableQuantity;
