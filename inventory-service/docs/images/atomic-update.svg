@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="451" viewBox="0 0 800 451" role="img" aria-labelledby="title desc">
+  <title id="title">One reservation succeeds after PostgreSQL rechecks stock</title>
+  <desc id="desc">A updates the last unit. B waits. After A commits, B no longer has enough stock. One row changed for A and none for B.</desc>
+  <rect x="1" y="1" width="798" height="449" rx="14" fill="#fcfdff" stroke="#cbd5e1" stroke-width="2"/>
+  <path d="M2 15 Q2 2 15 2 H785 Q798 2 798 15 V66 H2 Z" fill="#eff4fc"/>
+  <g stroke="#1d4ed8" stroke-width="2.5" fill="none" stroke-linecap="round">
+    <circle cx="34" cy="28" r="5.5"/><path d="M24 46q0-9 10-9t10 9"/>
+    <circle cx="634" cy="28" r="5.5"/><path d="M624 46q0-9 10-9t10 9"/>
+    <ellipse cx="328" cy="25" rx="11" ry="4"/>
+    <path d="M317 25v16a11 4 0 0 0 22 0V25M317 33a11 4 0 0 0 22 0"/>
+  </g>
+  <g font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" fill="#112442" font-size="20">
+  <g font-size="22" font-weight="bold">
+    <text x="114" y="42" >Request A</text>
+    <text x="414" y="42" >PostgreSQL</text>
+    <text x="714" y="42" >Request B</text>
+  </g>
+  <path d="M100 66V392 M400 66V392 M700 66V392" stroke="#93a7c5" stroke-width="2" stroke-dasharray="5 5"/>
+  <g fill="#174bd1">
+    <text x="250" y="102" font-weight="600">Reserve 1 if available</text>
+    <path d="M103 112 H385" stroke="#174bd1" stroke-width="2.5"/>
+    <path d="M396 112 l-11 -6 v12 Z"/>
+  </g>
+  <g fill="#174bd1">
+    <text x="550" y="155" font-weight="600">Reserve 1 if available</text>
+    <path d="M697 165 H415" stroke="#174bd1" stroke-width="2.5"/>
+    <path d="M404 165 l11 -6 v12 Z"/>
+  </g>
+  <g fill="#324f72">
+    <text x="250" y="208" font-weight="600">1 row updated</text>
+    <path d="M397 218 H115" stroke="#324f72" stroke-width="2.5" stroke-dasharray="7 5"/>
+    <path d="M104 218 l11 -6 v12 Z"/>
+  </g>
+  <rect x="607" y="188" width="186" height="38" rx="8" fill="#fff0c7"/>
+  <text x="700" y="214" fill="#79460a" font-weight="bold">Waiting for A</text>
+  <g fill="#174bd1">
+    <text x="250" y="261" font-weight="600">Commit</text>
+    <path d="M103 271 H385" stroke="#174bd1" stroke-width="2.5"/>
+    <path d="M396 271 l-11 -6 v12 Z"/>
+  </g>
+  <rect x="255" y="287" width="290" height="40" rx="8" fill="#e9f1fe"/>
+  <text x="400" y="314" fill="#193c83" font-weight="bold">Recheck stock (0 &lt; 1)</text>
+  <g fill="#00724f">
+    <text x="550" y="356" font-weight="600">0 rows updated</text>
+    <path d="M403 366 H685" stroke="#00724f" stroke-width="2.5" stroke-dasharray="7 5"/>
+    <path d="M696 366 l-11 -6 v12 Z"/>
+  </g>
+  <path d="M2 392 H798 V436 Q798 449 785 449 H15 Q2 449 2 436 Z" fill="#def6ed"/>
+  <g font-weight="bold" fill="#005d43">
+    <text x="100" y="427" >200 OK</text>
+    <text x="400" y="427" >0 available · 1 reserved</text>
+    <text x="700" y="427" >400 Bad Request</text>
+  </g>
+  </g>
+</svg>
