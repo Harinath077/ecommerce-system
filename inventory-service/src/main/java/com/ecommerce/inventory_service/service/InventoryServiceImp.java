@@ -4,9 +4,13 @@ import com.ecommerce.inventory_service.dto.AddInventoryRequest;
 import com.ecommerce.inventory_service.dto.InventoryResponse;
 import com.ecommerce.inventory_service.dto.ReserveInventoryRequest;
 import com.ecommerce.inventory_service.entity.Inventory;
+import com.ecommerce.inventory_service.entity.InventoryReservation;
 import com.ecommerce.inventory_service.exception.ProductNotFoundException;
 import com.ecommerce.inventory_service.exception.InsufficientStockException;
+import com.ecommerce.inventory_service.exception.ReservationConflictException;
+import com.ecommerce.inventory_service.exception.ReservationNotFoundException;
 import com.ecommerce.inventory_service.repository.InventoryRepository;
+import com.ecommerce.inventory_service.repository.InventoryReservationRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +23,7 @@ import java.time.LocalDateTime;
 public class InventoryServiceImp implements InventoryService{
 
     private final InventoryRepository inventoryRepository;
+    private final InventoryReservationRepository reservationRepository;
 
     @Override
     public InventoryResponse addInventory( AddInventoryRequest request ){
@@ -48,6 +53,16 @@ public class InventoryServiceImp implements InventoryService{
     @Override
     @Transactional
     public InventoryResponse reserveInventory(ReserveInventoryRequest request){
+        int insertedRows = reservationRepository.insertIfAbsent(
+                request.getIdempotencyKey(), request.getProductId(), request.getQuantity());
+        if (insertedRows == 0) {
+            InventoryReservation reservation = findMatchingReservation(request);
+            if (reservation.getStatus() == InventoryReservation.Status.RELEASED) {
+                throw new ReservationConflictException("Reservation has already been released");
+            }
+            return getInventory(request.getProductId());
+        }
+
         int updatedRows = inventoryRepository.reserveStock(
                 request.getProductId(), request.getQuantity(), LocalDateTime.now());
         return responseAfterUpdate(request.getProductId(), updatedRows,
@@ -57,10 +72,28 @@ public class InventoryServiceImp implements InventoryService{
     @Override
     @Transactional
     public InventoryResponse releaseInventory(ReserveInventoryRequest request) {
+        findMatchingReservation(request);
+        int releasedRows = reservationRepository.releaseIfReserved(
+                request.getIdempotencyKey(), request.getProductId(), request.getQuantity());
+        if (releasedRows == 0) {
+            return getInventory(request.getProductId());
+        }
+
         int updatedRows = inventoryRepository.releaseStock(
                 request.getProductId(), request.getQuantity(), LocalDateTime.now());
         return responseAfterUpdate(request.getProductId(), updatedRows,
                 "Insufficient reserved stock for product id: " + request.getProductId());
+    }
+
+    private InventoryReservation findMatchingReservation(ReserveInventoryRequest request) {
+        InventoryReservation reservation = reservationRepository.findById(request.getIdempotencyKey())
+                .orElseThrow(() -> new ReservationNotFoundException("Reservation not found"));
+        if (!reservation.getProductId().equals(request.getProductId())
+                || !reservation.getQuantity().equals(request.getQuantity())) {
+            throw new ReservationConflictException(
+                    "Idempotency key is already assigned to a different product or quantity");
+        }
+        return reservation;
     }
 
     private InventoryResponse responseAfterUpdate(Long productId, int updatedRows,

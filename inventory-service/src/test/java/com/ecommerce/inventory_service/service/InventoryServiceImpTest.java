@@ -4,9 +4,12 @@ import com.ecommerce.inventory_service.dto.AddInventoryRequest;
 import com.ecommerce.inventory_service.dto.InventoryResponse;
 import com.ecommerce.inventory_service.dto.ReserveInventoryRequest;
 import com.ecommerce.inventory_service.entity.Inventory;
+import com.ecommerce.inventory_service.entity.InventoryReservation;
 import com.ecommerce.inventory_service.exception.InsufficientStockException;
 import com.ecommerce.inventory_service.exception.ProductNotFoundException;
+import com.ecommerce.inventory_service.exception.ReservationNotFoundException;
 import com.ecommerce.inventory_service.repository.InventoryRepository;
+import com.ecommerce.inventory_service.repository.InventoryReservationRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -25,6 +28,9 @@ class InventoryServiceImpTest {
 
     @Mock
     private InventoryRepository inventoryRepository;
+
+    @Mock
+    private InventoryReservationRepository reservationRepository;
 
     @InjectMocks
     private InventoryServiceImp inventoryService;
@@ -98,6 +104,9 @@ class InventoryServiceImpTest {
                 .reservedQuantity(25)
                 .build();
 
+        request.setIdempotencyKey("order-1");
+        when(reservationRepository.insertIfAbsent(
+                "order-1", request.getProductId(), request.getQuantity())).thenReturn(1);
         when(inventoryRepository.reserveStock(eq(101L), eq(15), any(LocalDateTime.class)))
                 .thenReturn(1);
         when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(updatedInventory));
@@ -125,6 +134,9 @@ class InventoryServiceImpTest {
                 .reservedQuantity(10)
                 .build();
 
+        request.setIdempotencyKey("order-1");
+        when(reservationRepository.insertIfAbsent(
+                "order-1", request.getProductId(), request.getQuantity())).thenReturn(1);
         when(inventoryRepository.reserveStock(eq(101L), eq(60), any(LocalDateTime.class)))
                 .thenReturn(0);
         when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(existingInventory));
@@ -139,6 +151,9 @@ class InventoryServiceImpTest {
         request.setProductId(999L);
         request.setQuantity(10);
 
+        request.setIdempotencyKey("order-1");
+        when(reservationRepository.insertIfAbsent(
+                "order-1", request.getProductId(), request.getQuantity())).thenReturn(1);
         when(inventoryRepository.reserveStock(eq(999L), eq(10), any(LocalDateTime.class)))
                 .thenReturn(0);
         when(inventoryRepository.findByProductId(999L)).thenReturn(Optional.empty());
@@ -160,6 +175,7 @@ class InventoryServiceImpTest {
                 .reservedQuantity(5)
                 .build();
 
+        stubActiveReservation(request);
         when(inventoryRepository.releaseStock(eq(101L), eq(10), any(LocalDateTime.class)))
                 .thenReturn(1);
         when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(updatedInventory));
@@ -187,6 +203,7 @@ class InventoryServiceImpTest {
                 .reservedQuantity(5)
                 .build();
 
+        stubActiveReservation(request);
         when(inventoryRepository.releaseStock(eq(101L), eq(10), any(LocalDateTime.class)))
                 .thenReturn(0);
         when(inventoryRepository.findByProductId(101L)).thenReturn(Optional.of(existingInventory));
@@ -196,16 +213,25 @@ class InventoryServiceImpTest {
     }
 
     @Test
-    void shouldThrowExceptionWhenReleasingForNonExistentProduct() {
+    void shouldThrowExceptionWhenReleaseHasNoReservation() {
         ReserveInventoryRequest request = new ReserveInventoryRequest();
         request.setProductId(999L);
         request.setQuantity(10);
+        request.setIdempotencyKey("missing-key");
 
-        when(inventoryRepository.releaseStock(eq(999L), eq(10), any(LocalDateTime.class)))
-                .thenReturn(0);
-        when(inventoryRepository.findByProductId(999L)).thenReturn(Optional.empty());
+        when(reservationRepository.findById("missing-key")).thenReturn(Optional.empty());
 
-        assertThrows(ProductNotFoundException.class, () -> inventoryService.releaseInventory(request));
-        verify(inventoryRepository, never()).save(any(Inventory.class));
+        assertThrows(ReservationNotFoundException.class, () -> inventoryService.releaseInventory(request));
+        verifyNoInteractions(inventoryRepository);
+    }
+
+    private void stubActiveReservation(ReserveInventoryRequest request) {
+        request.setIdempotencyKey("order-1");
+        InventoryReservation reservation = mock(InventoryReservation.class);
+        when(reservation.getProductId()).thenReturn(request.getProductId());
+        when(reservation.getQuantity()).thenReturn(request.getQuantity());
+        when(reservationRepository.findById("order-1")).thenReturn(Optional.of(reservation));
+        when(reservationRepository.releaseIfReserved(
+                "order-1", request.getProductId(), request.getQuantity())).thenReturn(1);
     }
 }

@@ -148,8 +148,6 @@ finish sequentially, so use the integration test to force the overlap.
 
 ## Scope
 
-The service tracks aggregate stock per product. It does not record which
-order owns a reservation or deduplicate reserve and release requests, even
-though the request includes an `idempotencyKey`. Automatic retries still need
-per-order reservation records and idempotency handling. Order and payment
-processing are outside this example.
+The stock update handles concurrent changes to a product's total quantities.
+The [reservation guide](inventory-retries.md) covers how the service handles
+repeated requests for the same reservation.

@@ -4,6 +4,8 @@ import com.ecommerce.inventory_service.dto.AddInventoryRequest;
 import com.ecommerce.inventory_service.dto.InventoryResponse;
 import com.ecommerce.inventory_service.dto.ReserveInventoryRequest;
 import com.ecommerce.inventory_service.exception.InsufficientStockException;
+import com.ecommerce.inventory_service.exception.ReservationConflictException;
+import com.ecommerce.inventory_service.exception.ReservationNotFoundException;
 import com.ecommerce.inventory_service.service.InventoryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,15 +53,32 @@ class InventoryConcurrencyTest {
     }
 
     @Test
-    void concurrentReleasesCannotReleaseMoreThanReserved() throws Exception {
-        long productId = createInventory(1);
+    void concurrentCopiesOfTheSameReservationReserveOnlyOnce() throws Exception {
+        long productId = createInventory(10);
         try {
-            assertTrue(reserve(productId, 1));
-            List<Boolean> results = race(productId,
-                    () -> release(productId, 1), () -> release(productId, 1));
+            ReserveInventoryRequest request = request(productId, 3);
+            List<Boolean> results = race(productId, () -> reserve(request), () -> reserve(request));
 
-            assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
-            assertQuantities(productId, 1, 0);
+            assertEquals(List.of(true, true), results);
+            assertQuantities(productId, 7, 3);
+        } finally {
+            deleteTestInventory(productId);
+        }
+    }
+
+    @Test
+    void concurrentCopiesOfTheSameReleaseReleaseOnlyOnce() throws Exception {
+        long productId = createInventory(10);
+        try {
+            ReserveInventoryRequest first = request(productId, 2);
+            ReserveInventoryRequest second = request(productId, 2);
+            assertTrue(reserve(first));
+            assertTrue(reserve(second));
+
+            List<Boolean> results = race(productId, () -> release(first), () -> release(first));
+
+            assertEquals(List.of(true, true), results);
+            assertQuantities(productId, 8, 2);
         } finally {
             deleteTestInventory(productId);
         }
@@ -69,9 +88,11 @@ class InventoryConcurrencyTest {
     void concurrentReserveAndReleasePreserveBothChanges() throws Exception {
         long productId = createInventory(10);
         try {
-            assertTrue(reserve(productId, 5));
+            ReserveInventoryRequest existing = request(productId, 3);
+            assertTrue(reserve(existing));
+            assertTrue(reserve(productId, 2));
             List<Boolean> results = race(productId,
-                    () -> reserve(productId, 2), () -> release(productId, 3));
+                    () -> reserve(productId, 2), () -> release(existing));
 
             assertEquals(List.of(true, true), results);
             assertQuantities(productId, 6, 4);
@@ -81,13 +102,67 @@ class InventoryConcurrencyTest {
     }
 
     @Test
-    void releasingMoreThanReservedLeavesStockUnchanged() {
+    void reusingAKeyWithADifferentQuantityCannotChangeStock() {
+        long productId = createInventory(10);
+        try {
+            ReserveInventoryRequest original = request(productId, 2);
+            ReserveInventoryRequest changed = request(productId, 3);
+            changed.setIdempotencyKey(original.getIdempotencyKey());
+            assertTrue(reserve(original));
+
+            assertThrows(ReservationConflictException.class,
+                    () -> inventoryService.reserveInventory(changed));
+            assertThrows(ReservationConflictException.class,
+                    () -> inventoryService.releaseInventory(changed));
+            assertQuantities(productId, 8, 2);
+        } finally {
+            deleteTestInventory(productId);
+        }
+    }
+
+    @Test
+    void releaseWithAnUnknownKeyCannotTakeAnotherReservation() {
         long productId = createInventory(10);
         try {
             assertTrue(reserve(productId, 2));
-            assertThrows(InsufficientStockException.class,
-                    () -> inventoryService.releaseInventory(request(productId, 3)));
+            assertThrows(ReservationNotFoundException.class,
+                    () -> inventoryService.releaseInventory(request(productId, 2)));
             assertQuantities(productId, 8, 2);
+        } finally {
+            deleteTestInventory(productId);
+        }
+    }
+
+    @Test
+    void replayAfterReleaseCannotReserveStockAgain() {
+        long productId = createInventory(10);
+        try {
+            ReserveInventoryRequest reservation = request(productId, 3);
+            assertTrue(reserve(reservation));
+            assertTrue(release(reservation));
+            assertThrows(ReservationConflictException.class,
+                    () -> inventoryService.reserveInventory(reservation));
+            assertQuantities(productId, 10, 0);
+        } finally {
+            deleteTestInventory(productId);
+        }
+    }
+
+    @Test
+    void failedStockUpdateRollsBackTheReservationKey() {
+        long productId = createInventory(2);
+        try {
+            ReserveInventoryRequest occupyingStock = request(productId, 2);
+            ReserveInventoryRequest retry = request(productId, 2);
+            assertTrue(reserve(occupyingStock));
+            assertFalse(reserve(retry));
+            assertEquals(0, jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM inventory_reservation WHERE idempotency_key = ?",
+                    Integer.class, retry.getIdempotencyKey()));
+
+            assertTrue(release(occupyingStock));
+            assertTrue(reserve(retry));
+            assertQuantities(productId, 0, 2);
         } finally {
             deleteTestInventory(productId);
         }
@@ -130,14 +205,15 @@ class InventoryConcurrencyTest {
                     WHERE datname = current_database()
                       AND pid <> pg_backend_pid()
                       AND wait_event_type = 'Lock'
-                      AND query ILIKE '%update%inventory%'
+                      AND (query ILIKE '%update%inventory%'
+                           OR query ILIKE '%insert%inventory_reservation%')
                     """, Integer.class);
             if (count != null && count >= 2) {
                 return;
             }
             Thread.sleep(25);
         }
-        fail("Both concurrent inventory updates did not reach the row lock");
+        fail("Both concurrent inventory operations did not reach a database lock");
     }
 
     private long createInventory(int quantity) {
@@ -150,21 +226,26 @@ class InventoryConcurrencyTest {
     }
 
     private void deleteTestInventory(long productId) {
+        jdbcTemplate.update("DELETE FROM inventory_reservation WHERE product_id = ?", productId);
         jdbcTemplate.update("DELETE FROM inventory WHERE product_id = ?", productId);
     }
 
     private boolean reserve(long productId, int quantity) {
+        return reserve(request(productId, quantity));
+    }
+
+    private boolean reserve(ReserveInventoryRequest request) {
         try {
-            inventoryService.reserveInventory(request(productId, quantity));
+            inventoryService.reserveInventory(request);
             return true;
         } catch (InsufficientStockException ex) {
             return false;
         }
     }
 
-    private boolean release(long productId, int quantity) {
+    private boolean release(ReserveInventoryRequest request) {
         try {
-            inventoryService.releaseInventory(request(productId, quantity));
+            inventoryService.releaseInventory(request);
             return true;
         } catch (InsufficientStockException ex) {
             return false;
